@@ -1,0 +1,7 @@
+# CSV upload + Metabase backend; install: pip install -r requirements.txt
+fastapi
+uvicorn[standard]
+python-multipart
+psycopg2-binary
+httpx
+python-dotenv
