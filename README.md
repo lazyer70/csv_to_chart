@@ -1,11 +1,11 @@
-# CSV 匯入與圖表
+# CSV 匯入與 Metabase 圖表（iframe 嵌入版）
 
-上傳 CSV 後寫入 PostgreSQL，於頁面顯示資料表格與圖表；可選整合 Metabase 同步 schema 並建立問題連結。
+上傳 CSV 後寫入 PostgreSQL，於頁面顯示資料表格；圖表改為 **Metabase 產出的圖表**，以 iframe 嵌入前端呈現。
 
 ## 技術棧
 
 - **後端**：Python 3、FastAPI、psycopg2、httpx
-- **前端**：單頁 HTML + Chart.js、chartjs-plugin-datalabels
+- **前端**：單頁 HTML，以 iframe 嵌入 Metabase 公開圖表
 - **資料庫**：PostgreSQL（Docker 或自建）
 - **選配**：Metabase（Docker）
 
@@ -47,9 +47,8 @@ python run.py
 
 1. 開啟 http://localhost:8000
 2. 選擇 CSV 檔案並上傳
-3. 頁面顯示「上傳成功」與**資料表格**
-4. 點擊 **「📊 產生圖表」** 顯示圖表
-5. 若 CSV 具「組織名稱」+「科目名稱」或「科目明細」欄位，會出現檢視模式與 checkbox 切換（以科目為主／以單位為主）
+3. 頁面顯示「上傳成功」、**資料表格**與 **Metabase 圖表**（iframe 嵌入）
+4. 圖表外觀與互動由 Metabase 控制；若要調整請點「在 Metabase 開啟並編輯」，改完後可點「重新載入圖表」更新畫面
 
 ## 專案結構
 
@@ -57,23 +56,23 @@ python run.py
 |------|------|
 | `app/main.py` | FastAPI 應用、上傳 API、靜態頁 |
 | `app/db.py` | CSV 解析、建表、預覽查詢 |
-| `app/metabase_client.py` | Metabase API：session、sync_schema、建立問題、取得查詢結果 |
+| `app/metabase_client.py` | Metabase API：session、sync_schema、建立問題、取得查詢結果、取得公開嵌入 URL |
 | `app/config.py` | 從 `.env` 讀取設定 |
-| `static/index.html` | 上傳表單、表格、圖表、檢視模式與 checkbox |
+| `static/index.html` | 上傳表單、表格、Metabase 圖表 iframe、設計自由度說明與「在 Metabase 編輯」引導 |
 | `scripts/01-init-databases.sql` | PostgreSQL 初始化（DB、schema、角色） |
 | `docker-compose.yml` | PostgreSQL + Metabase 容器定義 |
 | `DOCKER_SETUP.md` | Docker 建立與設定說明 |
 
-## 圖表說明
+## 圖表說明（Metabase iframe 嵌入）
 
-- **資料來源**：圖表由前端使用上傳後回傳的 `preview_rows`（後端自 PostgreSQL 查詢）繪製，不依賴 Metabase 即時查詢。
-- **檢視模式**：若偵測到「組織名稱」與「科目名稱」或「科目明細」，可切換「以科目名稱為主」或「以單位為主」，並用 checkbox 選擇要顯示的項目；顏色依項目在清單中的順序固定。
-- **數值**：支援負數（Y 軸自動含零線）；長條上方可顯示數值標籤。
+- **呈現方式**：上傳成功後後端會建立 Metabase 問題並取得公開嵌入連結（`embed_url`），前端以 iframe 顯示該連結，畫面上看到的是 **Metabase 的圖表**。
+- **設計自由度**：圖型、顏色、標題、軸、篩選等均在 Metabase 內設定；在本站僅能控制嵌入區大小、「在 Metabase 開啟並編輯」與「重新載入圖表」。若要調整圖表設計，請至 Metabase 編輯該問題後再重新載入圖表。
+- 若嵌入無法顯示，請確認 Metabase 管理員已啟用 **公開分享**（Admin → Settings → Embedding / Public sharing）。
 
 ## Metabase 整合（選配）
 
-- 在 `.env` 設定 `METABASE_EMAIL`、`METABASE_PASSWORD`、`METABASE_DATABASE_ID` 後，上傳成功會觸發 schema 同步並在 Metabase 建立一個問題（表格型）。
-- 回傳的 `question_url` 可於前端顯示「在 Metabase 開啟」連結；圖表仍由前端 Chart.js 繪製，非 Metabase 嵌入。
+- 在 `.env` 設定 `METABASE_EMAIL`、`METABASE_PASSWORD`、`METABASE_DATABASE_ID` 後，上傳成功會觸發 schema 同步、建立問題，並取得公開嵌入 URL（`embed_url`）供前端 iframe 使用。
+- API 另提供 `GET /api/embed-url/{card_id}` 可單獨取得某張圖卡的嵌入連結。
 
 ## 授權與備註
 

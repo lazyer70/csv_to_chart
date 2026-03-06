@@ -4,8 +4,6 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CSV 匯入 / Metabase 圖表</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
   <style>
     * { box-sizing: border-box; }
     body { font-family: system-ui, sans-serif; max-width: 1200px; margin: 2rem auto; padding: 0 1rem; }
@@ -13,18 +11,15 @@
     h2 { font-size: 1rem; margin-top: 1.5rem; }
     label { display: block; margin-top: 1rem; }
     input[type="file"] { margin-top: 0.25rem; }
-    button { margin-top: 1rem; padding: 0.5rem 1rem; cursor: pointer; }
+    button { margin-top: 1rem; padding: 0.5rem 1rem; cursor: pointer; margin-right: 0.5rem; }
     .msg { margin-top: 1rem; padding: 0.75rem; border-radius: 6px; }
     .msg.success { background: #d4edda; color: #155724; }
     .msg.error { background: #f8d7da; color: #721c24; }
     .msg a { color: inherit; text-decoration: underline; }
-    #chartSection, #tableSection, #viewModeSection { margin-top: 1.25rem; }
-    #chartWrap { max-width: 100%; height: 480px; }
-    .view-mode-row { margin-bottom: 0.75rem; }
-    .view-mode-row input[type="radio"] { margin-right: 0.35rem; }
-    .checkbox-group { max-height: 160px; overflow-y: auto; border: 1px solid #ddd; padding: 0.5rem; border-radius: 4px; margin-top: 0.5rem; }
-    .checkbox-group label { margin: 0.25rem 0; display: flex; align-items: center; cursor: pointer; }
-    .checkbox-group input[type="checkbox"] { margin-right: 0.5rem; }
+    #chartSection, #tableSection { margin-top: 1.25rem; }
+    #chartWrap { max-width: 100%; height: 520px; border: 1px solid #ddd; border-radius: 6px; overflow: hidden; background: #fafafa; }
+    #chartWrap iframe { width: 100%; height: 100%; border: none; }
+    .chart-note { font-size: 0.875rem; color: #666; margin-top: 0.5rem; }
     .data-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
     .data-table th, .data-table td { border: 1px solid #ddd; padding: 0.35rem 0.5rem; text-align: left; }
     .data-table th { background: #f5f5f5; white-space: normal; word-break: keep-all; max-width: 12em; }
@@ -33,28 +28,20 @@
 </head>
 <body>
   <h1>上傳 CSV</h1>
-  <p>上傳後資料會寫入 PostgreSQL，並在下方顯示表格與圖表。</p>
+  <p>上傳後資料會寫入 PostgreSQL，並在下方顯示資料表格與 Metabase 圖表（以 iframe 嵌入）。</p>
   <form id="form">
     <label>選擇 CSV 檔案：<input type="file" name="file" accept=".csv" required></label>
     <button type="submit" id="btn">上傳</button>
   </form>
   <div id="msg"></div>
-  <div id="chartButtonRow" style="margin-top: 0.75rem; display:none;">
-    <button type="button" id="btnChart">📊 產生圖表</button>
-  </div>
-  <div id="viewModeSection" style="display:none;">
-    <h2>檢視模式</h2>
-    <div class="view-mode-row">
-      <label><input type="radio" name="viewMode" value="bySubject" checked> 以科目名稱為主（切換顯示單位）</label>
-    </div>
-    <div class="view-mode-row">
-      <label><input type="radio" name="viewMode" value="byOrg"> 以單位為主（切換顯示科目名稱）</label>
-    </div>
-    <div id="checkboxArea"></div>
-  </div>
   <div id="chartSection" style="display:none;">
-    <h2>圖表</h2>
-    <div id="chartWrap"><canvas id="chartCanvas"></canvas></div>
+    <h2>圖表（Metabase）</h2>
+    <div id="chartWrap"></div>
+    <p class="chart-note">圖表外觀與互動由 Metabase 控制；若需調整圖型、顏色、標題或篩選，請至 Metabase 編輯該問題。</p>
+    <div style="margin-top: 0.5rem;">
+      <a id="linkMetabase" href="#" target="_blank" rel="noopener">在 Metabase 開啟並編輯</a>
+      <button type="button" id="btnReloadChart">重新載入圖表</button>
+    </div>
   </div>
   <div id="tableSection" style="display:none;">
     <h2>資料表格</h2>
@@ -62,26 +49,25 @@
   </div>
 
   <script>
-    if (window.Chart && window.ChartDataLabels) {
-      Chart.register(ChartDataLabels);
-    }
     const form = document.getElementById("form");
     const btn = document.getElementById("btn");
     const msg = document.getElementById("msg");
-    const chartButtonRow = document.getElementById("chartButtonRow");
-    const btnChart = document.getElementById("btnChart");
     const chartSection = document.getElementById("chartSection");
-    const tableSection = document.getElementById("tableSection");
     const chartWrap = document.getElementById("chartWrap");
+    const tableSection = document.getElementById("tableSection");
     const tableWrap = document.getElementById("tableWrap");
-    const viewModeSection = document.getElementById("viewModeSection");
-    const checkboxArea = document.getElementById("checkboxArea");
-    let currentChart = null;
-    let lastData = { columns: [], rows: [], displayHeaders: [] };
-    var SERIES_COLORS = ['rgb(54, 162, 235)', 'rgb(220, 53, 69)', 'rgb(40, 167, 69)', 'rgb(253, 126, 20)', 'rgb(111, 66, 193)', 'rgb(214, 51, 132)'];
+    const linkMetabase = document.getElementById("linkMetabase");
+    const btnReloadChart = document.getElementById("btnReloadChart");
+    let currentEmbedUrl = null;
+
+    function escapeHtml(s) {
+      const div = document.createElement("div");
+      div.textContent = s;
+      return div.innerHTML;
+    }
 
     function renderTable(columns, rows, displayHeaders) {
-      var headers = (displayHeaders && displayHeaders.length) ? displayHeaders : columns;
+      const headers = (displayHeaders && displayHeaders.length) ? displayHeaders : columns;
       let html = '<table class="data-table"><thead><tr>';
       headers.forEach(function (c) { html += '<th>' + escapeHtml(c) + '</th>'; });
       html += '</tr></thead><tbody>';
@@ -95,225 +81,48 @@
       tableWrap.innerHTML = html;
     }
 
-    function isNumeric(val) {
-      if (val == null || val === '') return false;
-      const n = Number(val);
-      return !isNaN(n) && isFinite(n);
-    }
-    function hasNegativeInDatasets(datasets) {
-      for (var i = 0; i < datasets.length; i++) {
-        var arr = datasets[i].data;
-        for (var j = 0; j < arr.length; j++) { if (Number(arr[j]) < 0) return true; }
+    function showEmbedChart(embedUrl, questionUrl) {
+      currentEmbedUrl = embedUrl;
+      chartWrap.innerHTML = '<iframe src="' + escapeHtml(embedUrl) + '" title="Metabase 圖表"></iframe>' +
+        '<p class="chart-note" style="margin-top:0.5rem;">若 iframe 空白，<a href="' + escapeHtml(embedUrl) + '" target="_blank" rel="noopener">點此在新分頁開啟</a>檢視。</p>';
+      chartSection.style.display = "block";
+      if (questionUrl) {
+        linkMetabase.href = questionUrl;
+        linkMetabase.style.display = "inline";
+      } else {
+        linkMetabase.style.display = "none";
       }
-      return false;
-    }
-
-    function findColIndex(headers, keyword) {
-      for (var i = 0; i < headers.length; i++) {
-        if ((headers[i] || '').indexOf(keyword) !== -1) return i;
-      }
-      return -1;
     }
 
-    function setupOrgSubjectView(columns, rows, displayHeaders) {
-      var headers = (displayHeaders && displayHeaders.length) ? displayHeaders : columns;
-      var iOrg = findColIndex(headers, '組織名稱');
-      // 支援「科目名稱」「科目明細」等欄位名
-      var iSubject = findColIndex(headers, '科目名稱');
-      if (iSubject < 0) iSubject = findColIndex(headers, '科目明細');
-      if (iSubject < 0) iSubject = findColIndex(headers, '科目');
-      if (iOrg < 0 || iSubject < 0) return false;
-      var numCols = [];
-      for (var i = 0; i < columns.length; i++) {
-        var sample = rows.slice(0, 500).map(function (r) { return r[i]; });
-        if (sample.some(isNumeric)) numCols.push({ index: i, name: (headers[i] || '').trim() });
+    function showEmbedUnavailable(questionUrl) {
+      currentEmbedUrl = null;
+      chartWrap.innerHTML = '<p class="chart-note" style="padding:1rem;">無法載入嵌入圖表。請在 Metabase 管理員設定中啟用「公開分享」（Admin → Settings → Embedding），或點下方連結在 Metabase 中檢視。</p>';
+      chartSection.style.display = "block";
+      if (questionUrl) {
+        linkMetabase.href = questionUrl;
+        linkMetabase.style.display = "inline";
+      } else {
+        linkMetabase.style.display = "none";
       }
-      if (numCols.length === 0) return false;
-      var valueCol = numCols.find(function (c) { return c.name.indexOf('實際') !== -1; }) || numCols.find(function (c) { return c.name.indexOf('預算') !== -1; }) || numCols[0];
-      var uniqueOrg = [];
-      var uniqueSubject = [];
-      var seenOrg = {}, seenSub = {};
-      rows.forEach(function (r) {
-        var o = String(r[iOrg] != null ? r[iOrg] : '');
-        var s = String(r[iSubject] != null ? r[iSubject] : '');
-        if (o && !seenOrg[o]) { seenOrg[o] = true; uniqueOrg.push(o); }
-        if (s && !seenSub[s]) { seenSub[s] = true; uniqueSubject.push(s); }
-      });
-      var map = {};
-      rows.forEach(function (r) {
-        var key = String(r[iOrg] != null ? r[iOrg] : '') + '\t' + String(r[iSubject] != null ? r[iSubject] : '');
-        var v = Number(r[valueCol.index]) || 0;
-        map[key] = (map[key] || 0) + v;
-      });
-      viewModeSection.style.display = 'block';
-      var modeRadios = document.querySelectorAll('input[name="viewMode"]');
-      function buildCheckboxes() {
-        var mode = document.querySelector('input[name="viewMode"]:checked');
-        if (!mode) return;
-        var isBySubject = mode.value === 'bySubject';
-        var list = isBySubject ? uniqueOrg : uniqueSubject;
-        var html = '<p>' + (isBySubject ? '勾選要顯示的單位：' : '勾選要顯示的科目名稱：') + '</p><div class="checkbox-group"><label><input type="checkbox" class="check-all"> 全選</label>';
-        list.forEach(function (item, idx) {
-          html += '<label><input type="checkbox" class="filter-cb" data-idx="' + idx + '" checked> ' + escapeHtml(item) + '</label>';
-        });
-        html += '</div>';
-        checkboxArea.innerHTML = html;
-        checkboxArea.querySelector('.check-all').addEventListener('change', function () {
-          var checked = this.checked;
-          checkboxArea.querySelectorAll('.filter-cb').forEach(function (cb) { cb.checked = checked; });
-          refreshOrgSubjectChart();
-        });
-        checkboxArea.querySelectorAll('.filter-cb').forEach(function (cb) {
-          cb.addEventListener('change', refreshOrgSubjectChart);
-        });
-      }
-      function refreshOrgSubjectChart() {
-        var mode = document.querySelector('input[name="viewMode"]:checked');
-        var isBySubject = mode.value === 'bySubject';
-        var list = isBySubject ? uniqueOrg : uniqueSubject;
-        var selected = [];
-        checkboxArea.querySelectorAll('.filter-cb:checked').forEach(function (cb) {
-          var i = parseInt(cb.getAttribute('data-idx'), 10);
-          if (!isNaN(i) && list[i]) selected.push(list[i]);
-        });
-        var labels = isBySubject ? uniqueSubject : uniqueOrg;
-        var datasets = [];
-        selected.forEach(function (item) {
-          var baseList = isBySubject ? uniqueOrg : uniqueSubject;
-          var originalIndex = baseList.indexOf(item);
-          if (originalIndex < 0) originalIndex = 0;
-          var color = SERIES_COLORS[originalIndex % SERIES_COLORS.length];
-          var data = labels.map(function (label) {
-            var key = isBySubject ? (item + '\t' + label) : (label + '\t' + item);
-            return map[key] || 0;
-          });
-          datasets.push({ label: item, data: data, backgroundColor: color.replace(')', ', 0.6)').replace('rgb', 'rgba'), borderColor: color, borderWidth: 1 });
-        });
-        if (currentChart) currentChart.destroy();
-        chartSection.style.display = 'block';
-        var ctx = document.getElementById("chartCanvas").getContext("2d");
-        var beginAtZero = !hasNegativeInDatasets(datasets);
-        currentChart = new Chart(ctx, {
-          type: 'bar',
-          data: { labels: labels, datasets: datasets },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-              legend: { display: true },
-              datalabels: {
-                anchor: 'end',
-                align: 'top',
-                color: '#000',
-                font: { size: 10 },
-                formatter: function(value) {
-                  return value === 0 ? '' : value;
-                }
-              }
-            },
-            scales: { y: { beginAtZero: beginAtZero } }
-          }
-        });
-      }
-      modeRadios.forEach(function (r) {
-        r.addEventListener('change', function () { buildCheckboxes(); refreshOrgSubjectChart(); });
-      });
-      buildCheckboxes();
-      refreshOrgSubjectChart();
-      return true;
     }
 
-    function renderChart(columns, rows, displayHeaders) {
-      if (currentChart) currentChart.destroy();
-      var headers = (displayHeaders && displayHeaders.length) ? displayHeaders : columns;
-      const numCols = [];
-      for (let i = 0; i < columns.length; i++) {
-        const sample = rows.slice(0, 100).map(function (r) { return r[i]; });
-        if (sample.some(isNumeric)) numCols.push({ index: i, name: (headers[i] || '').trim() });
+    btnReloadChart.addEventListener("click", function () {
+      if (currentEmbedUrl) {
+        var iframe = chartWrap.querySelector("iframe");
+        if (iframe) iframe.src = currentEmbedUrl;
       }
-      if (numCols.length === 0 || rows.length === 0) {
-        chartSection.style.display = 'none';
-        viewModeSection.style.display = 'none';
-        return;
-      }
-      if (setupOrgSubjectView(columns, rows, displayHeaders)) return;
-      var labels = rows.slice(0, 50).map(function (r) { return String(r[0] != null ? r[0] : ''); });
-      var datasets = [];
-      var hasActual = numCols.find(function (c) { return c.name.indexOf('實際') !== -1; });
-      var hasBudget = numCols.find(function (c) { return c.name.indexOf('預算') !== -1; });
-      if (hasActual) {
-        datasets.push({
-          label: hasActual.name,
-          data: rows.slice(0, 50).map(function (r) { return Number(r[hasActual.index]) || 0; }),
-          backgroundColor: 'rgba(54, 162, 235, 0.6)',
-          borderColor: 'rgb(54, 162, 235)',
-          borderWidth: 1
-        });
-      }
-      if (hasBudget) {
-        datasets.push({
-          label: hasBudget.name,
-          data: rows.slice(0, 50).map(function (r) { return Number(r[hasBudget.index]) || 0; }),
-          backgroundColor: 'rgba(220, 53, 69, 0.6)',
-          borderColor: 'rgb(220, 53, 69)',
-          borderWidth: 1
-        });
-      }
-      if (datasets.length === 0) {
-        var firstNum = numCols[0];
-        datasets.push({
-          label: firstNum.name,
-          data: rows.slice(0, 50).map(function (r) { return Number(r[firstNum.index]) || 0; }),
-          backgroundColor: 'rgba(54, 162, 235, 0.6)',
-          borderColor: 'rgb(54, 162, 235)',
-          borderWidth: 1
-        });
-      }
-      viewModeSection.style.display = 'none';
-      chartSection.style.display = 'block';
-      var ctx = document.getElementById("chartCanvas").getContext("2d");
-      var beginAtZero = !hasNegativeInDatasets(datasets);
-      currentChart = new Chart(ctx, {
-        type: 'bar',
-        data: { labels: labels, datasets: datasets },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: datasets.length > 1 },
-            datalabels: {
-              anchor: 'end',
-              align: 'top',
-              color: '#000',
-              font: { size: 10 },
-              formatter: function(value) {
-                return value === 0 ? '' : value;
-              }
-            }
-          },
-          scales: { y: { beginAtZero: beginAtZero } }
-        }
-      });
-    }
-
-    function escapeHtml(s) {
-      const div = document.createElement("div");
-      div.textContent = s;
-      return div.innerHTML;
-    }
+    });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
       if (!fd.get("file")) return;
       btn.disabled = true;
-      btnChart.disabled = true;
       msg.textContent = "";
       msg.className = "";
       chartSection.style.display = "none";
       tableSection.style.display = "none";
-      viewModeSection.style.display = "none";
-      chartButtonRow.style.display = "none";
+      currentEmbedUrl = null;
       try {
         const r = await fetch("/api/upload", { method: "POST", body: fd });
         const data = await r.json().catch(() => ({}));
@@ -325,27 +134,40 @@
         msg.className = "msg success";
         let html = "上傳成功。筆數: " + data.row_count + "，表名: " + data.schema + "." + data.table_name;
         if (data.question_url) {
-          html += ' <br><a href="' + data.question_url + '" target="_blank" rel="noopener">在 Metabase 開啟</a>';
+          html += ' <br><a href="' + escapeHtml(data.question_url) + '" target="_blank" rel="noopener">在 Metabase 開啟</a>';
         }
         msg.innerHTML = html;
 
-        var cols = data.columns || [];
-        var rows = data.preview_rows || [];
-        var displayHeaders = data.display_headers || null;
+        let cols = data.columns || [];
+        let rows = data.preview_rows || [];
+        const displayHeaders = data.display_headers || null;
         if (rows.length === 0 && data.card_id) {
           const cr = await fetch("/api/card-result/" + data.card_id);
           if (cr.ok) {
             const result = await cr.json();
-            cols = result.columns || [];
+            cols = result.columns || cols;
             rows = result.rows || [];
           }
         }
-        if (cols.length && rows.length >= 0) {
-          lastData = { columns: cols, rows: rows, displayHeaders: displayHeaders };
+        if (cols.length >= 0) {
           renderTable(cols, rows, displayHeaders);
           tableSection.style.display = "block";
-          chartButtonRow.style.display = "block";
-          btnChart.disabled = false;
+        }
+
+        if (data.embed_url) {
+          showEmbedChart(data.embed_url, data.question_url || null);
+        } else if (data.card_id) {
+          const er = await fetch("/api/embed-url/" + data.card_id);
+          if (er.ok) {
+            const res = await er.json();
+            if (res.embed_url) {
+              showEmbedChart(res.embed_url, data.question_url || null);
+            } else {
+              showEmbedUnavailable(data.question_url);
+            }
+          } else {
+            showEmbedUnavailable(data.question_url);
+          }
         }
       } catch (err) {
         msg.className = "msg error";
@@ -353,11 +175,6 @@
       } finally {
         btn.disabled = false;
       }
-    });
-
-    btnChart.addEventListener("click", function () {
-      if (!lastData.columns.length) return;
-      renderChart(lastData.columns, lastData.rows, lastData.displayHeaders);
     });
   </script>
 </body>

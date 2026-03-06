@@ -116,6 +116,59 @@ SQL
 
 ---
 
+## 七、Metabase 忘記管理員密碼
+
+若忘記 Metabase 管理員密碼，可用「重設密碼」產生一組一次性 token，在瀏覽器設定新密碼。
+
+1. **先停止 Metabase 容器**（只停 Metabase 即可）：
+   ```bash
+   docker compose stop metabase
+   ```
+
+2. **用同一組環境變數執行一次重設指令**（`你的管理員信箱` 改成你在 Metabase 註冊時用的 email，需與 `.env` 的 `METABASE_EMAIL` 一致）：
+   ```bash
+   docker compose run --rm --no-deps \
+     -e MB_DB_TYPE=postgres \
+     -e MB_DB_HOST=postgres \
+     -e MB_DB_PORT=5432 \
+     -e MB_DB_DBNAME=${MB_DB_DBNAME} \
+     -e MB_DB_USER=${PG_USER} \
+     -e MB_DB_PASS=${PG_PASSWORD} \
+     metabase \
+     /app/run_metabase.sh reset-password 你的管理員信箱
+   ```
+   Windows PowerShell 若變數未帶入，請先設好再執行，或直接把 `.env` 裡的值填進去，例如：
+   ```powershell
+   $env:MB_DB_DBNAME="metabaseappdb"; $env:PG_USER="postgres"; $env:PG_PASSWORD="你的PG密碼"
+   docker compose run --rm --no-deps -e MB_DB_TYPE=postgres -e MB_DB_HOST=postgres -e MB_DB_PORT=5432 -e MB_DB_DBNAME=$env:MB_DB_DBNAME -e MB_DB_USER=$env:PG_USER -e MB_DB_PASS=$env:PG_PASSWORD metabase /app/run_metabase.sh reset-password 你的管理員信箱
+   ```
+   若上述指令報錯，可改用覆寫 entrypoint 的方式（將 `你的管理員信箱` 改為實際 email）：
+   ```bash
+   docker compose run --rm --no-deps --entrypoint "" metabase java -jar /app/metabase.jar reset-password 你的管理員信箱
+   ```
+   （需保留與 postgres 的連線設定，若本機可連 postgres，上述會讀取同專案環境變數。）
+
+3. **看終端機輸出**，會有一行類似：
+   ```text
+   OK [[[1_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx]]]
+   ```
+   複製 `[[[` 與 `]]]` 之間的 **token**（含底線與連字號）。
+
+4. **在瀏覽器開啟**（將 `TOKEN` 換成上一步的 token）：
+   ```text
+   http://localhost:3000/auth/reset_password/TOKEN
+   ```
+   若此路徑無法開啟，可試：`http://localhost:3000/auth/resetpassword/TOKEN`
+
+5. **在網頁上設定新密碼**，完成後**重新啟動 Metabase**：
+   ```bash
+   docker compose start metabase
+   ```
+
+之後用新密碼登入，並記得把 `.env` 的 `METABASE_PASSWORD` 改成新密碼，後端 API 才能正常連 Metabase。
+
+---
+
 本專案 PostgreSQL 對外埠為 **5433**（避免與你本機既有的 5432 衝突）。  
 後端 `.env` 若連此 Docker 的 PostgreSQL，請設 `PG_HOST=localhost`、`PG_PORT=5433`。
 
